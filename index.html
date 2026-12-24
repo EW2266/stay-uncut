@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Stay uncut</title>
-<meta name="claude:search" content="An arcade dodging game played as a fruit on a cutting board. Knives mark their path with a red line, then slash; the player picks a fruit (orange, apple, melon, watermelon, lemon, kiwi, strawberry, dragon fruit or grape, each a different size), steers it out of the way with a mouse, finger or keyboard, and earns extra points for close calls. Blue gingham tablecloth, maple board, cartoon fruit. A reverse fruit-slicing game, also a bullet-hell or survival dodger.">
+<meta name="claude:search" content="An arcade ninja dodging game played as a fruit on a cutting board. Katanas mark their path with a red line, then slash; the player picks a fruit (orange, apple, melon, watermelon, lemon, kiwi, strawberry, dragon fruit or grape, each a different size), steers it out of the way with a mouse, finger or keyboard, and earns extra points for close calls. Blue gingham tablecloth, maple board, cartoon fruit. A reverse fruit-slicing game, also a bullet-hell or survival dodger.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap">
 <style>
@@ -33,6 +33,23 @@ p{margin:0 0 18px;white-space:pre-line}
 @media(max-width:560px){header{gap:12px}header div{font-size:24px}header small{display:block;margin:0 0 3px}header button{padding:0 12px;font-size:16px}}
 @media(max-height:660px){main{padding:72px 20px 16px}section{padding:14px 18px 16px}h1{font-size:32px;margin-bottom:4px}p{font-size:15px;line-height:1.35;margin-bottom:10px}#picker{margin-bottom:12px}#picker b{margin-bottom:4px}#fruits button{height:50px}#go{min-height:48px}}
 @media(max-height:470px){main{padding:8px}section{width:min(560px,100%);padding:16px 22px 20px}h1{font-size:34px}p{margin-bottom:10px}#picker{margin-bottom:12px}#picker b{display:none}#fruits{grid-template-columns:repeat(9,minmax(0,1fr))}#fruits button{height:46px}#fruits canvas{width:min(40px,100%)}}
+/* Score pop */
+#score{display:inline-block;transform-origin:0 60%}
+/* Game-over panel: a katana cut below the title. --cut is where it meets the left edge. */
+@property --gap{syntax:'<length>';inherits:false;initial-value:0px}
+.cut section{--cut:108px;--tilt:176deg;--gap:9px;position:relative;overflow-x:hidden;
+  background:linear-gradient(var(--tilt),var(--paper) var(--cut),var(--ink) 0 calc(var(--cut) + var(--gap)*.5),transparent 0 calc(var(--cut) + var(--gap)*1.5),var(--paper) 0) local}
+.cut h1{margin-bottom:52px;transform:translateX(-8px) rotate(-3deg)}
+.cut section::before{content:"";position:absolute;left:-10%;top:var(--cut);width:120%;height:6px;border-radius:3px;background:#fff;box-shadow:0 0 14px 4px #4fb4ff;transform-origin:10% 50%;rotate:calc(var(--tilt) - 180deg);opacity:0;pointer-events:none}
+@media(max-height:660px){.cut section{--cut:78px}.cut h1{margin-bottom:42px}}
+@media(max-height:470px){.cut section{--cut:80px;--tilt:178deg}.cut h1{margin-bottom:42px}}
+html:not(.calm) .cut section{animation:drop .3s cubic-bezier(.2,1.5,.4,1),part .35s .3s cubic-bezier(.2,1.6,.4,1) backwards}
+html:not(.calm) .cut h1{animation:slip .35s .3s cubic-bezier(.2,1.6,.4,1) backwards}
+html:not(.calm) .cut section::before{animation:slice .4s .18s ease-out}
+@keyframes drop{from{transform:scale(.8);opacity:0}}
+@keyframes part{from{--gap:0px}}
+@keyframes slip{from{transform:none}}
+@keyframes slice{0%{scale:0 1;opacity:1}45%{scale:1 1;opacity:1}100%{scale:1 .2;opacity:0}}
 </style>
 </head>
 <body>
@@ -46,15 +63,15 @@ p{margin:0 0 18px;white-space:pre-line}
 </header>
 <main id="panel"><section>
   <h1 id="title">Stay uncut</h1>
-  <p id="text">You are the fruit. A red line shows where a knife will land, so get off it.
+  <p id="text">You are the fruit. A red line shows where a katana will land, so move!
 Steer with the mouse, a finger, or WASD and arrows. Close calls score extra.</p>
   <div id="picker"><b id="fruitName"></b><div id="fruits" role="group" aria-label="Choose your fruit"></div></div>
   <button id="go">Roll out</button>
 </section></main>
 
 <script>
-/* ---------- Knife targeting ----------
-   Called each time a knife is about to pick a spot. Return the {x, y} it slashes through.
+/* ---------- Katana targeting ----------
+   Called each time a katana is about to pick a spot. Return the {x, y} it slashes through.
    player: {x, y, vx, vy, r}  position, velocity (units per second), radius
    level:  0 at the start of a run, rising to 1 after about a minute
    arena:  {w, h}  board size; x runs 0..w and y runs 0..h
@@ -72,6 +89,7 @@ const $ = id => document.getElementById(id);
 const cv = $('c');
 let g = cv.getContext('2d'); // drawing target; swapped briefly to paint the picker icons
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+document.documentElement.classList.toggle('calm', calm);
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -86,11 +104,13 @@ const T = {
   ramp: 60,                       // seconds until full difficulty
   warn: [1.05, 0.75],             // telegraph time, start -> full difficulty
   gap: [1.25, 0.9],               // time between waves, start -> full difficulty
+  slowFor: 0.35, slowRate: 0.2,   // slow motion when cut: real seconds, fraction of normal speed
+  flashFor: 0.18, maxStains: 120, // white flash in seconds; juice drops kept between runs
 };
 const mix = ([a, b], k) => a + (b - a) * k;
 
 /* ---------- Fruits ----------
-   Drawn around 0,0 at radius R, then scaled to its size. Knives test the real outline.
+   Drawn around 0,0 at radius R, then scaled to its size. Katanas test the real outline.
    size           radius on the board; bigger fruit are harder to keep safe
    skin, shade    outside colour and its shadow side
    rind, pith, pulp   the cut face, from the edge inwards; juice colours the splash
@@ -208,8 +228,8 @@ try { pick = FRUITS.find(f => f.name === localStorage.getItem('stay-uncut-fruit'
 /* ---------- State ---------- */
 const arena = { w: 900, h: 600 };
 const view = { s: 1, x: 0, y: 0, W: 0, H: 0 };
-const S = { mode: 'menu', time: 0, bonus: 0, best: 0, nextWave: 0, shake: 0,
-  player: null, slashes: [], queue: [], scars: [], bits: [], pops: [], pieces: null, deadFor: 0 };
+const S = { mode: 'menu', time: 0, bonus: 0, best: 0, nextWave: 0, shake: 0, slow: 0, flash: 0,
+  player: null, slashes: [], queue: [], scars: [], bits: [], stains: [], sparks: [], pops: [], pieces: null, deadFor: 0 };
 const input = { keys: new Set(), target: null, offset: null };
 try { S.best = +localStorage.getItem('stay-uncut-best') || 0; } catch {}
 
@@ -217,14 +237,16 @@ const score = () => Math.floor(S.time * T.perSecond) + S.bonus;
 const level = () => Math.min(1, S.time / T.ramp);
 
 function reset() {
-  Object.assign(S, { mode: 'play', time: 0, bonus: 0, nextWave: 0.8, shake: 0, deadFor: 0,
-    slashes: [], queue: [], scars: [], bits: [], pops: [], pieces: null,
+  // Juice from the last run soaks into the board, in that fruit's own colour.
+  if (S.player) S.stains = [...S.stains, ...S.bits.map(b => ({ x: b.x, y: b.y, r: b.r, color: S.player.kind.juice }))].slice(-T.maxStains);
+  Object.assign(S, { mode: 'play', time: 0, bonus: 0, nextWave: 0.8, shake: 0, slow: 0, flash: 0, deadFor: 0,
+    slashes: [], queue: [], scars: [], bits: [], sparks: [], pops: [], pieces: null,
     player: { x: arena.w / 2, y: arena.h / 2, vx: 0, vy: 0, r: pick.size, roll: 0, kind: pick } });
   input.target = input.offset = null;
   input.keys.clear();
 }
 
-/* ---------- Knives ---------- */
+/* ---------- Katanas ---------- */
 function aim() {
   const p = S.player, warn = mix(T.warn, level());
   const t = chooseTarget({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, r: p.r }, level(), { ...arena }, warn);
@@ -304,7 +326,12 @@ function update(dt) {
 
   for (const s of S.slashes) {
     s.t += dt;
-    if (s.phase === 'warn' && s.t >= s.warn) { s.phase = 'strike'; sound.swish(); }
+    if (s.phase === 'warn' && s.t >= s.warn) {
+      s.phase = 'strike'; sound.swish();
+      // Swing from the far side of the line, so a miss never passes over the fruit.
+      s.side = Math.cos(s.angle) * (p.y - s.y1) > Math.sin(s.angle) * (p.x - s.x1) ? -1 : 1;
+      s.hit = S.mode === 'dead';
+    }
     if (s.phase === 'strike') {
       if (S.mode === 'play') {
         const [tx, ty] = tip(s), d = fruitGap(p, s.x1, s.y1, tx, ty);
@@ -318,6 +345,7 @@ function update(dt) {
         if (S.mode === 'play' && s.near < T.nearGap) {
           S.bonus += T.nearBonus; sound.ding();
           S.pops.push({ x: p.x, y: p.y - p.r - 14, t: 0 });
+          if (!calm) spark(s, p);
         }
       }
     }
@@ -325,16 +353,27 @@ function update(dt) {
   S.slashes = S.slashes.filter(s => s.t < s.warn + T.strike + T.fade);
   S.scars = S.scars.filter(s => (s.age += dt) < 10);
   S.pops = S.pops.filter(o => (o.t += dt) < 0.8);
+  S.sparks = S.sparks.filter(o => (o.t += dt) < o.life);
+  for (const o of S.sparks) { o.x += o.vx * dt; o.y += o.vy * dt; o.vx *= 1 - 4 * dt; o.vy *= 1 - 4 * dt; }
   for (const b of S.bits) { b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= 1 - 5 * dt; b.vy *= 1 - 5 * dt; }
   if (S.pieces) for (const h of S.pieces) { h.x += h.vx * dt; h.y += h.vy * dt; h.rot += h.spin * dt; h.vx *= 1 - 3 * dt; h.vy *= 1 - 3 * dt; h.spin *= 1 - 3 * dt; }
   S.shake = Math.max(0, S.shake - dt * 2.5);
 }
+function spark(s, p) { // sparks fly from the point on the blade nearest the fruit
+  const ux = Math.cos(s.angle), uy = Math.sin(s.angle), at = clamp((p.x - s.x1) * ux + (p.y - s.y1) * uy, 0, T.bladeLen);
+  for (let i = 0; i < 16; i++) {
+    const a = s.angle + rand(-0.7, 0.7) + (i % 4 ? 0 : Math.PI), v = rand(180, 620);
+    S.sparks.push({ x: s.x1 + ux * at, y: s.y1 + uy * at, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, life: rand(0.2, 0.45) });
+  }
+}
 function die(s) {
   const p = S.player;
   S.mode = 'dead'; S.deadFor = 0; S.queue = []; S.shake = calm ? 0 : 1; sound.splat();
+  if (!calm) { S.slow = T.slowFor; S.flash = 1; }
   S.pieces = [{ poly: p.kind.outline, cx: 0, cy: 0, x: p.x, y: p.y, vx: p.vx * 0.3, vy: p.vy * 0.3, rot: tilt(p), spin: 0, k: p.r / R }];
   // Blades that already went past missed; everything else on the board still lands.
   for (const o of S.slashes) if (o !== s && o.phase === 'strike' && passed(o, p.x, p.y)) o.spent = true;
+  for (const o of S.slashes) if (o.phase === 'strike' && !o.spent) o.hit = true;
   chop(s);
 }
 const passed = (s, x, y) => {
@@ -393,6 +432,7 @@ function resize() {
   arena.w = bw / s; arena.h = bh / s;
   Object.assign(view, { s, x: 22, y: 68, W, H, dpr });
   if (S.player) { S.player.x *= arena.w / old.w; S.player.y *= arena.h / old.h; }
+  for (const b of S.stains) { b.x *= arena.w / old.w; b.y *= arena.h / old.h; }
 }
 function drawTable() {
   const n = 44;
@@ -417,8 +457,37 @@ function drawBoard() {
   g.restore();
   g.strokeStyle = '#c98f5388'; g.lineWidth = 5; g.beginPath(); g.roundRect(4, 4, w - 8, h - 8, 20); g.stroke();
 }
+function drawStains() {
+  g.beginPath(); g.roundRect(-12, -12, arena.w + 24, arena.h + 18, 30); g.clip();
+  g.globalAlpha = 0.15; // faint, so red juice never hides a warning line
+  for (const b of S.stains) { g.fillStyle = b.color; g.beginPath(); g.arc(b.x, b.y, b.r * 1.3, 0, TAU); g.fill(); }
+}
 function line(x1, y1, x2, y2, width, color) { g.strokeStyle = color; g.lineWidth = width; g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); }
-function drawKnife(s) {
+function katana() { // tip at 0,0 and pointing along +x; the cutting edge is the outer side of the curve
+  // Handle: dark core, crossed wrap with ray-skin diamonds, gold pommel
+  g.lineCap = 'butt';
+  g.fillStyle = '#1b1d2b'; g.beginPath(); g.roundRect(-466, -11, 126, 22, 7); g.fill();
+  g.fillStyle = '#fff3d6'; for (let x = -446; x < -346; x += 18) { g.beginPath(); g.moveTo(x - 6, 0); g.lineTo(x, -6); g.lineTo(x + 6, 0); g.lineTo(x, 6); g.fill(); }
+  for (let x = -455; x < -346; x += 18) { line(x, -10, x + 18, 10, 4, '#c8202f'); line(x, 10, x + 18, -10, 4, '#c8202f'); }
+  g.fillStyle = '#e0a92e'; g.beginPath(); g.roundRect(-472, -12, 14, 24, 5); g.fill();
+  // Blade: slim and curved, with a wavy temper line along the edge
+  const blade = () => { g.beginPath(); g.moveTo(-334, -8); g.quadraticCurveTo(-165, 11, 0, 0); g.quadraticCurveTo(-8, 11, -28, 14); g.quadraticCurveTo(-165, 29, -334, 9); g.closePath(); };
+  const steel = g.createLinearGradient(0, -8, 0, 22); steel.addColorStop(0, '#7d90ab'); steel.addColorStop(1, '#c9d6e6');
+  blade(); g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = '#14264f'; g.stroke(); g.fillStyle = steel; g.fill();
+  g.save(); g.clip(); g.beginPath(); g.moveTo(0, 0);
+  for (let x = -6; x >= -334; x -= 4) { const u = (x + 167) / 167; g.lineTo(x, 13.5 - 11 * u * u + Math.sin(x * 0.22) * 1.6); }
+  g.lineTo(-334, 40); g.lineTo(0, 40); g.fillStyle = '#fff'; g.fill(); g.restore();
+  // Collar and guard
+  g.fillStyle = '#e0a92e'; g.fillRect(-336, -9, 16, 19);
+  g.fillStyle = '#14264f'; g.beginPath(); g.ellipse(-339, 0, 8, 25, 0, 0, TAU); g.fill();
+  g.fillStyle = '#e0a92e'; g.beginPath(); g.ellipse(-339, 0, 4.5, 21, 0, 0, TAU); g.fill();
+}
+// How far the point goes past the line: right through a fruit it cuts, barely over on a miss.
+function bladeReach(s) {
+  const p = S.player, d = Math.abs(Math.cos(s.angle) * (p.y - s.y1) - Math.sin(s.angle) * (p.x - s.x1));
+  return s.hit && d < p.r + T.bladeHalf * 2 ? d + p.r + 14 : T.bladeHalf;
+}
+function drawKatana(s) {
   const W = T.bladeHalf * 2;
   if (s.phase === 'warn') {
     const k = s.t / s.warn;
@@ -427,13 +496,18 @@ function drawKnife(s) {
   } else {
     const [tx, ty] = tip(s), out = s.phase === 'fade' ? 1 - (s.t - s.warn - T.strike) / T.fade : 1;
     g.globalAlpha = out;
+    // Glow is only for show; the white core is the part that cuts.
+    for (const [w, a] of [[4.2, 0.16], [2.8, 0.26], [1.7, 0.5]]) line(s.x1, s.y1, tx, ty, W * w * out, `rgba(47,140,255,${a})`);
     line(s.x1, s.y1, tx, ty, W * out, '#fff');
-    g.translate(tx, ty); g.rotate(s.angle);
-    g.fillStyle = '#14264f'; g.beginPath(); g.roundRect(-262, -13, 104, 25, 10); g.fill();
-    g.fillStyle = '#8fa3bd'; g.fillRect(-160, -14, 12, 28);
-    const steel = g.createLinearGradient(0, -20, 0, 24); steel.addColorStop(0, '#9fb2ca'); steel.addColorStop(1, '#f4f8ff');
-    g.fillStyle = steel; g.beginPath(); g.moveTo(-150, -18); g.lineTo(-60, -18); g.quadraticCurveTo(-18, -14, 0, 0); g.quadraticCurveTo(-40, 24, -150, 24); g.fill();
-    g.fillStyle = '#5d718c'; for (const x of [-240, -212, -184]) { g.beginPath(); g.arc(x, 0, 4, 0, TAU); g.fill(); }
+    // The hands stay almost still while the blade sweeps edge-first along the line.
+    const now = clamp((s.t - s.warn) / T.strike, 0, 1), reach = bladeReach(s);
+    const turn = k => s.angle - s.side * (Math.PI / 2 - Math.asin(0.82 * (2 * k - 1)));
+    const spot = (k, along) => { const a = turn(k), x = s.x1 + (s.x2 - s.x1) * k, y = s.y1 + (s.y2 - s.y1) * k; return [x + Math.cos(a) * along, y + Math.sin(a) * along]; };
+    const from = Math.max(0, now - 0.35), arc = Array.from({ length: 9 }, (_, i) => from + (now - from) * i / 8);
+    g.fillStyle = 'rgba(190,225,255,0.45)'; // the air the blade just swept through
+    trace([...arc.map(k => spot(k, reach)), ...arc.reverse().map((k, i) => spot(k, -40 - 200 * (1 - i / 8)))]); g.fill();
+    g.translate(tx, ty); g.rotate(turn(now) + s.side * 0.2 * (1 - out)); g.scale(1, s.side); g.translate(reach, 0);
+    katana();
   }
 }
 function trace(poly, k = 1) { g.beginPath(); for (const [x, y] of poly) g.lineTo(x * k, y * k); g.closePath(); }
@@ -461,17 +535,18 @@ function drawPiece(q, f) {
   trace(f.outline, 0.8); g.fillStyle = f.pulp; g.fill();
   f.core();
 }
-function drawPoster() { // start screen: the chosen fruit sits on the card beside a knife
+function drawPoster() { // start screen: the chosen fruit sits on the card in front of a katana
   const b = document.querySelector('section').getBoundingClientRect(), k = Math.min(3, (b.top - 72) / 78) / view.s;
   if (k * view.s < 0.6) return; // no room above the card
   const x = (b.left + b.width / 2 - view.x) / view.s, y = (b.top - view.y) / view.s;
   g.translate(x, y); g.scale(k, k);
-  g.save(); g.translate(-58, 22); g.rotate(-1.15); g.scale(0.42, 0.42); g.translate(150, 0);
-  drawKnife({ phase: 'strike', t: 0, warn: 0, x1: 0, y1: 0, x2: 0, y2: 0, angle: 0 }); g.restore();
+  g.save(); g.translate(0, -36); g.rotate(-0.3); g.scale(0.42, 0.42); g.translate(236, 0);
+  katana(); g.restore();
   const r = 14 + pick.size * 0.5; // sizes evened out a little so all of them fit
   drawFruit({ x: 0, y: 2 - r, r, vx: 0, vy: 0, roll: 0, kind: pick });
 }
 function scoped(fn, ...a) { g.save(); fn(...a); g.restore(); }
+let shownBonus = 0;
 function render() {
   g.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   g.globalAlpha = 1; g.lineCap = 'round';
@@ -479,16 +554,32 @@ function render() {
   const q = S.shake * S.shake * 14;
   g.translate(view.x + rand(-q, q), view.y + rand(-q, q)); g.scale(view.s, view.s);
   scoped(drawBoard);
+  scoped(drawStains);
   for (const s of S.scars) { const a = 0.55 * (1 - s.age / 10); line(s.x1, s.y1, s.x2, s.y2, 3, `rgba(140,84,36,${a})`); }
   if (S.player) g.fillStyle = S.player.kind.juice; for (const b of S.bits) { g.beginPath(); g.arc(b.x, b.y, b.r, 0, TAU); g.fill(); }
-  for (const s of S.slashes) if (s.phase === 'warn') scoped(drawKnife, s);
+  for (const s of S.slashes) if (s.phase === 'warn') scoped(drawKatana, s);
   if (S.pieces) S.pieces.forEach(q => scoped(drawPiece, q, S.player.kind));
   else if (S.mode === 'menu') scoped(drawPoster);
   else if (S.player) scoped(drawFruit, S.player);
-  for (const s of S.slashes) if (s.phase !== 'warn') scoped(drawKnife, s);
+  for (const s of S.slashes) if (s.phase !== 'warn') scoped(drawKatana, s);
+  for (const o of S.sparks) {
+    const k = 1 - o.t / o.life, x = o.x - o.vx * 0.035, y = o.y - o.vy * 0.035;
+    line(x, y, o.x, o.y, 6 * k, '#f0761a'); line(x, y, o.x, o.y, 2.5 * k, '#fff3b0');
+  }
   g.textAlign = 'center'; g.font = '400 26px "Lilita One", system-ui, sans-serif'; g.lineWidth = 6; g.lineJoin = 'round';
-  for (const o of S.pops) { g.globalAlpha = 1 - o.t / 0.8; g.strokeStyle = '#fffaf0'; g.fillStyle = '#d92f2f'; const y = Math.max(24, o.y - o.t * 40); g.strokeText(`Close! +${T.nearBonus}`, o.x, y); g.fillText(`Close! +${T.nearBonus}`, o.x, y); }
+  for (const o of S.pops) scoped(() => {
+    const text = `Close! +${T.nearBonus}`, k = calm ? 1 : 1.15 + 0.75 * Math.exp(-o.t * 14);
+    g.globalAlpha = Math.min(1, 2 - o.t / 0.4); g.strokeStyle = '#fffaf0'; g.fillStyle = '#d92f2f';
+    g.translate(clamp(o.x, 80, arena.w - 80), Math.max(24, o.y - o.t * 40)); g.scale(k, k);
+    g.strokeText(text, 0, 0); g.fillText(text, 0, 0);
+  });
+  if (S.flash > 0) {
+    g.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+    g.globalAlpha = 0.75 * S.flash; g.fillStyle = '#fff'; g.fillRect(0, 0, view.W, view.H);
+  }
   g.globalAlpha = 1;
+  if (S.bonus > shownBonus && !calm) $('score').animate([{ transform: 'scale(1.7) rotate(-6deg)', color: '#ffd84d' }, { transform: 'none', color: '#fff' }], { duration: 380, easing: 'cubic-bezier(.2,1.6,.4,1)' });
+  shownBonus = S.bonus;
   $('score').textContent = score(); $('best').textContent = Math.max(S.best, score());
 }
 
@@ -529,7 +620,7 @@ for (const f of FRUITS) {
   $('fruits').append(b);
 }
 choose(pick);
-function show(title, text, button) { $('picker').hidden = S.mode === 'paused'; $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('panel').hidden = false; $('go').focus({ preventScroll: true }); }
+function show(title, text, button) { $('panel').classList.toggle('cut', S.mode === 'over'); $('picker').hidden = S.mode === 'paused'; $('title').textContent = title; $('text').textContent = text; $('go').textContent = button; $('panel').hidden = false; $('go').focus({ preventScroll: true }); }
 function showOver() {
   const n = score(), record = n > S.best;
   if (record) { S.best = n; try { localStorage.setItem('stay-uncut-best', n); } catch {} }
@@ -545,7 +636,7 @@ function go() {
 function pause() {
   if (S.mode === 'paused') return go();
   if (S.mode !== 'play') return;
-  S.mode = 'paused'; input.keys.clear(); show('Paused', 'The knives are waiting.', 'Keep rolling');
+  S.mode = 'paused'; input.keys.clear(); show('Paused', 'The katanas are waiting.', 'Keep rolling');
 }
 const KEYS = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
 addEventListener('keydown', e => {
@@ -581,7 +672,9 @@ addEventListener('resize', resize);
 let last = 0;
 function frame(now) {
   const dt = Math.min(0.033, (now - last) / 1000 || 0); last = now;
-  if (!game.manual) update(dt);
+  // Slow motion and the flash run on real time, so update() stays the same for every caller.
+  if (!game.manual) update(S.slow > 0 ? dt * T.slowRate : dt);
+  S.slow = Math.max(0, S.slow - dt); S.flash = Math.max(0, S.flash - dt / T.flashFor);
   render(); requestAnimationFrame(frame);
 }
 // Console handle for tinkering: game.S is the state, game.T the tuning values.
